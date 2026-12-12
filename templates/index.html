@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Google Drive Manager</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <div class="brand">
+                <span class="brand-icon" aria-hidden="true">📁</span>
+                <div>
+                    <h1>Google Drive Manager</h1>
+                    <p class="subtitle">Multi-account Drive browser, search, recursive download &amp; ZIP export</p>
+                </div>
+            </div>
+
+            {% if auth_enabled %}
+            <nav class="nav">
+                <label class="toggle-pill" title="Include Shared Drives in searches">
+                    <input type="checkbox" id="shared-drive-toggle" checked>
+                    <span>Shared Drives</span>
+                </label>
+                <span id="header-auth-status" class="status {% if token_info.status == 'authenticated' %}status-ok{% else %}status-warn{% endif %}">
+                    {% if token_info.status == 'authenticated' and active_account %}
+                        ● {{ active_account.email or active_account.display_name }}
+                    {% elif token_info.status == 'authenticated' %}
+                        ● Connected
+                    {% else %}
+                        ○ Not connected
+                    {% endif %}
+                </span>
+                <a
+                    id="header-logout-link"
+                    href="{{ url_for('main.logout') }}"
+                    class="btn btn-secondary"
+                    {% if token_info.status != 'authenticated' %}style="display: none;"{% endif %}
+                >
+                    Disconnect Active
+                </a>
+            </nav>
+            {% endif %}
+        </header>
+
+        <div class="workspace-layout">
+            <!-- Left Sidebar: Google Drive Accounts Panel -->
+            <aside class="card accounts-sidebar" aria-label="Google Drive Accounts">
+                <div class="sidebar-header">
+                    <h2>Accounts</h2>
+                    <span id="accounts-count" class="count-pill">{{ accounts|length }}</span>
+                </div>
+
+                <button
+                    type="button"
+                    id="add-account-btn"
+                    class="btn btn-primary btn-block"
+                    {% if not has_credentials %}disabled title="Place credentials.json in project root first"{% endif %}
+                >
+                    + Add Google Drive Account
+                </button>
+
+                <p class="sidebar-hint">
+                    Click an account below to connect and browse its Drive contents.
+                </p>
+
+                <div id="accounts-error" class="alert alert-error" style="display: none;"></div>
+
+                <div id="accounts-list" class="accounts-list">
+                    {% if accounts %}
+                        {% for acct in accounts %}
+                        <div class="account-item {% if acct.active %}is-active{% endif %}" data-account-id="{{ acct.id }}">
+                            <button type="button" class="account-select-btn" data-account-id="{{ acct.id }}">
+                                <span class="account-avatar" aria-hidden="true">
+                                    {{ (acct.display_name or acct.email or 'G')[0]|upper }}
+                                </span>
+                                <span class="account-info">
+                                    <span class="account-name">{{ acct.display_name }}</span>
+                                    {% if acct.email %}
+                                        <span class="account-email">{{ acct.email }}</span>
+                                    {% endif %}
+                                </span>
+                                {% if acct.active %}
+                                    <span class="account-active-tag">Active</span>
+                                {% endif %}
+                            </button>
+                            <button
+                                type="button"
+                                class="account-remove-btn"
+                                data-account-id="{{ acct.id }}"
+                                title="Remove account"
+                                aria-label="Remove {{ acct.email or acct.display_name }}"
+                            >
+                                ✕
+                            </button>
+                        </div>
+                        {% endfor %}
+                    {% else %}
+                        <div class="accounts-empty">
+                            No Google Drive accounts added yet.
+                        </div>
+                    {% endif %}
+                </div>
+            </aside>
+
+            <!-- Main Content Area -->
+            <main class="workspace-main">
+                <section
+                    id="auth-banner"
+                    class="card auth-section"
+                    {% if token_info.status == 'authenticated' %}style="display: none;"{% endif %}
+                >
+                    <h2>Connect a Google Drive Account</h2>
+                    <p>Add a Google account from the left panel or select an existing account to browse, search, and download files.</p>
+                    {% if token_info.message %}
+                        <div class="alert alert-info" id="auth-banner-msg">{{ token_info.message }}</div>
+                    {% endif %}
+                    {% if not has_credentials %}
+                        <div class="alert alert-warn">
+                            Place your Google Cloud Desktop App OAuth JSON as <code>credentials.json</code> in the project root, then add an account.
+                        </div>
+                    {% endif %}
+                    <button
+                        type="button"
+                        id="banner-add-account-btn"
+                        class="btn btn-primary"
+                        {% if not has_credentials %}disabled{% endif %}
+                    >
+                        + Add Google Drive Account
+                    </button>
+                </section>
+
+                <div
+                    id="workspace-pane"
+                    {% if token_info.status != 'authenticated' %}style="display: none;"{% endif %}
+                >
+                    <section class="card search-section">
+                        <div class="section-header">
+                            <h2>Search &amp; Filter</h2>
+                            <div id="folder-breadcrumb" class="breadcrumb">
+                                <button type="button" id="reset-folder-btn" class="btn-link" style="display: none;">
+                                    All Drive
+                                </button>
+                                <span id="breadcrumb-trail" class="breadcrumb-trail"></span>
+                            </div>
+                        </div>
+
+                        <form id="search-form" class="search-form">
+                            <div class="search-grid">
+                                <div class="form-group span-2">
+                                    <label for="search-input">Search query</label>
+                                    <input
+                                        type="text"
+                                        id="search-input"
+                                        name="q"
+                                        placeholder="File name or content keywords..."
+                                        autocomplete="off"
+                                    >
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="mime-type">File type</label>
+                                    <select id="mime-type" name="mime_type">
+                                        <option value="">All types</option>
+                                        <option value="folder">Folder</option>
+                                        <option value="pdf">PDF</option>
+                                        <option value="image">Image</option>
+                                        <option value="doc">Google Doc</option>
+                                        <option value="sheet">Google Sheet</option>
+                                        <option value="slides">Google Slides</option>
+                                        <option value="docx">Word (.docx)</option>
+                                        <option value="xlsx">Excel (.xlsx)</option>
+                                        <option value="pptx">PowerPoint (.pptx)</option>
+                                        <option value="video">Video</option>
+                                        <option value="audio">Audio</option>
+                                        <option value="archive">Archive (.zip/.tar)</option>
+                                    </select>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="folder-id">Folder ID (optional)</label>
+                                    <input
+                                        type="text"
+                                        id="folder-id"
+                                        name="folder_id"
+                                        placeholder="Root / Any folder"
+                                        autocomplete="off"
+                                    >
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="modified-after">Modified after</label>
+                                    <input type="date" id="modified-after" name="modified_after">
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="starred-filter">Starred</label>
+                                    <select id="starred-filter" name="starred">
+                                        <option value="">Any</option>
+                                        <option value="true">Starred only</option>
+                                        <option value="false">Not starred</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="search-actions">
+                                <label class="checkbox-inline">
+                                    <input type="checkbox" id="full-text-search" name="full_text">
+                                    <span>Full-text content search</span>
+                                </label>
+                                <div class="action-buttons">
+                                    <button type="button" id="browse-root-btn" class="btn btn-secondary">Browse My Drive</button>
+                                    <button type="button" id="clear-filters-btn" class="btn btn-secondary">Clear</button>
+                                    <button type="submit" id="search-btn" class="btn btn-primary">Search</button>
+                                </div>
+                            </div>
+                        </form>
+                    </section>
+
+                    <section class="card results-section">
+                        <div class="section-header">
+                            <div>
+                                <h2 id="search-results-title">Files</h2>
+                                <p id="results-summary" class="muted">Select an account or run a search to list files and folders.</p>
+                            </div>
+                            <div class="download-controls">
+                                <label class="checkbox-inline" title="Skip files whose ID, size, and modifiedTime match .gdrive-index.json">
+                                    <input type="checkbox" id="skip-existing" checked>
+                                    <span>Skip existing</span>
+                                </label>
+                                <button type="button" id="download-selected-btn" class="btn btn-success" disabled>
+                                    Download Selected (<span id="selected-count">0</span>)
+                                </button>
+                                <button type="button" id="download-all-btn" class="btn btn-primary" disabled>
+                                    Download All Matching Query
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="search-error" class="alert alert-error" style="display: none;"></div>
+
+                        <div class="table-wrap">
+                            <table class="results-table" id="results-table">
+                                <thead>
+                                    <tr>
+                                        <th class="col-check">
+                                            <input type="checkbox" id="select-all" aria-label="Select all results">
+                                        </th>
+                                        <th class="col-name">Name</th>
+                                        <th class="col-type">Type</th>
+                                        <th class="col-size">Size</th>
+                                        <th class="col-modified">Modified</th>
+                                        <th class="col-actions">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="file-list">
+                                    <tr>
+                                        <td colspan="6" class="empty-cell">No results loaded yet.</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div class="pagination-bar" id="pagination-bar" style="display: none;">
+                            <button type="button" id="load-more-btn" class="btn btn-secondary">Load More Results</button>
+                        </div>
+                    </section>
+
+                    <section class="card download-section" id="progress-panel" style="display: none;">
+                        <div class="section-header">
+                            <div>
+                                <h2>Download Job <code id="job-id-label"></code></h2>
+                                <p id="job-output-dir" class="muted"></p>
+                            </div>
+                            <div class="job-actions">
+                                <span id="job-status-badge" class="badge badge-pending">pending</span>
+                                <button type="button" id="zip-btn" class="btn btn-primary" disabled>
+                                    Download ZIP
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                            <div id="progress-fill" class="progress-fill" style="width: 0%;"></div>
+                        </div>
+
+                        <div id="job-stats" class="job-stats">
+                            <span>Progress: <strong id="stat-percent">0%</strong></span>
+                            <span>Done: <strong id="stat-done">0</strong> / <strong id="stat-total">0</strong></span>
+                            <span>Skipped: <strong id="stat-skipped">0</strong></span>
+                            <span>Failed: <strong id="stat-failed">0</strong></span>
+                            <span>Transferred: <strong id="stat-bytes">0 B</strong></span>
+                        </div>
+
+                        <div id="job-errors" class="alert alert-error" style="display: none;"></div>
+
+                        <div class="log-wrapper">
+                            <h3>Activity Log</h3>
+                            <pre id="download-log" class="download-log"></pre>
+                        </div>
+                    </section>
+                </div>
+            </main>
+        </div>
+
+        <footer class="footer">
+            <p>Google Drive Manager &bull; Local-only app on <code>127.0.0.1:8765</code> &bull; Read-only OAuth scope</p>
+        </footer>
+    </div>
+
+    <div id="file-action-modal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="modal-file-name">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div class="modal-title-row">
+                    <span id="modal-file-icon" class="file-icon" aria-hidden="true">📄</span>
+                    <div>
+                        <h3 id="modal-file-name">File</h3>
+                        <p id="modal-file-meta" class="muted"></p>
+                    </div>
+                </div>
+                <button type="button" id="modal-close-btn" class="btn btn-secondary btn-small" aria-label="Close">✕</button>
+            </div>
+            <div class="modal-actions">
+                <a id="modal-download-btn" href="#" class="btn btn-success">Download File</a>
+                <a id="modal-open-inline-btn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Open in Browser</a>
+                <a id="modal-open-drive-btn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="display: none;">Open in Drive ↗</a>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='browser.js') }}"></script>
+</body>
+</html>
