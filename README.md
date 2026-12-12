@@ -2,6 +2,8 @@
 
 A local-only Flask web application for connecting **multiple Google Drive accounts** (read-only), browsing folders interactively, opening or downloading individual files, searching across My Drive and Shared Drives, downloading recursive folder trees with skip-existing support, exporting Google Docs/Sheets/Slides/Drawings, and delivering job archives as ZIPs to your browser.
 
+![Google Drive Manager UI showing the multi-account left sidebar, search and filter panel, folder breadcrumbs, and files table](screenshot-01.png)
+
 ---
 
 ## Features
